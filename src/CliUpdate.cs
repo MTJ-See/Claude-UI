@@ -130,5 +130,107 @@ namespace ClaudeUI
             }
             return new CliUpdatePlan { Installation = cli, Arguments = new[] { "update" }, Command = "claude update" };
         }
+
+        public static bool HasIncompleteNpmPackage(string prefix)
+        {
+            if (String.IsNullOrWhiteSpace(prefix)) return false;
+            try
+            {
+                string scope = Path.Combine(prefix, "node_modules", "@anthropic-ai");
+                if (!Directory.Exists(scope)) return false;
+                string package = Path.Combine(scope, "claude-code");
+                if (Directory.Exists(package) && !File.Exists(Path.Combine(package, "bin", "claude.exe"))) return true;
+                if (Directory.GetFiles(prefix, ".claude.cmd-*").Length > 0) return true;
+                return Directory.GetDirectories(scope, ".claude-code-*")
+                    .Any(folder => File.Exists(Path.Combine(folder, "bin", "claude.exe")));
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // Restores npm's retired package and shim files when an interrupted reify left no working bin\claude.exe.
+        // Returns the restored binary path, or null when nothing was recovered. Never overwrites existing targets.
+        public static string RecoverInterruptedNpmPrefix(string prefix)
+        {
+            if (String.IsNullOrWhiteSpace(prefix)) return null;
+            try
+            {
+                if (!Directory.Exists(prefix)) return null;
+                string scope = Path.Combine(prefix, "node_modules", "@anthropic-ai");
+                string package = Path.Combine(scope, "claude-code");
+                string binary = Path.Combine(package, "bin", "claude.exe");
+                if (File.Exists(binary) || !Directory.Exists(scope)) return null;
+
+                string[] backups = Directory.GetDirectories(scope, ".claude-code-*")
+                    .Where(folder => File.Exists(Path.Combine(folder, "bin", "claude.exe")))
+                    .OrderByDescending(folder => Directory.GetLastWriteTimeUtc(folder)).ToArray();
+                if (backups.Length == 0) return null;
+
+                string quarantine = null;
+                if (Directory.Exists(package))
+                {
+                    quarantine = Path.Combine(prefix, ".claude-code-incomplete-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") +
+                        "-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                    Directory.Move(package, quarantine);
+                }
+                bool restored = false;
+                foreach (string backup in backups)
+                {
+                    try { Directory.Move(backup, package); restored = true; break; }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                if (!restored || !File.Exists(binary))
+                {
+                    if (quarantine != null && !Directory.Exists(package))
+                    {
+                        try { Directory.Move(quarantine, package); } catch (IOException) { }
+                    }
+                    return null;
+                }
+
+                foreach (string name in new[] { "claude", "claude.cmd", "claude.ps1" })
+                {
+                    try
+                    {
+                        string target = Path.Combine(prefix, name);
+                        if (File.Exists(target)) continue;
+                        string source = Directory.GetFiles(prefix, "." + name + "-*")
+                            .Where(path => !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                            .Where(path => { try { return new FileInfo(path).Length < 65536; } catch (IOException) { return false; } })
+                            .OrderByDescending(path => File.GetLastWriteTimeUtc(path)).FirstOrDefault();
+                        if (source != null) File.Move(source, target);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                return binary;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        public static string RecoverInterruptedNpm(string pathHint)
+        {
+            if (String.IsNullOrWhiteSpace(pathHint)) return null;
+            try
+            {
+                string full = Path.GetFullPath(pathHint);
+                DirectoryInfo directory = Directory.Exists(full) ? new DirectoryInfo(full) : new DirectoryInfo(Path.GetDirectoryName(full));
+                for (int depth = 0; directory != null && depth < 10; depth++, directory = directory.Parent)
+                {
+                    if (Directory.Exists(Path.Combine(directory.FullName, "node_modules", "@anthropic-ai")))
+                        return RecoverInterruptedNpmPrefix(directory.FullName);
+                }
+            }
+            catch (Exception)
+            {
+            }
+            return null;
+        }
     }
 }

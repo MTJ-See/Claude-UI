@@ -5,6 +5,7 @@ Data/
 .codex/
 .agents/
 .aws/
+.workbuddy/
 .env
 .env.*
 !.env.example

@@ -777,20 +777,20 @@ namespace ClaudeUI
             {
                 if (!(ex is IOException) && !(ex is UnauthorizedAccessException) && !(ex is ArgumentException)) throw;
                 ChatStatus("删除未完成，可重试 · " + ex.Message, "Failure");
+                DialogVisuals.Show(window, "未能彻底删除「" + conversation.Title + "」：\n" + ex.Message,
+                    "彻底删除失败", MessageBoxButton.OK, MessageBoxImage.Warning, MessageBoxResult.OK);
                 return;
             }
+            string deletedKey = CliConversationCatalog.Key(conversation);
+            deletedSessions.Add(deletedKey);
             data.Conversations.RemoveAt(index);
-            if (!Save())
-            {
-                data.Conversations.Insert(index, conversation);
-                ChatStatus("删除未完成，无法更新对话列表，可重试。", "Failure");
-                return;
-            }
-            deletedSessions.Add(CliConversationCatalog.Key(conversation));
+            if (!data.HiddenCliSessions.Contains(deletedKey, StringComparer.OrdinalIgnoreCase))
+                data.HiddenCliSessions.Add(deletedKey);
+            bool saved = Save();
             if (current == conversation) { OpenWorkspace(conversation.Workspace); Save(); }
             else UpdateHistory();
             if (Find<Grid>("StatsPage").IsVisible) statistics.Show(current.SessionId);
-            ChatStatus("已彻底删除对话。", "Success");
+            ChatStatus(saved ? "已彻底删除对话。" : "对话文件已删除，本地列表将在下次保存时更新。", saved ? "Success" : "Failure");
         }
 
         private async Task EditSession(Conversation conversation, bool fork)
@@ -964,10 +964,21 @@ namespace ClaudeUI
             CliStatus("正在查找 Claude CLI", "MutedInk", null);
             try
             {
+                var folders = CliInstallation.CandidateFolders(AppDomain.CurrentDomain.BaseDirectory).ToList();
+                bool recovered = CliUpdate.RecoverInterruptedNpm(data.CliPath) != null;
+                if (!recovered)
+                {
+                    foreach (string folder in folders)
+                        if (CliUpdate.RecoverInterruptedNpmPrefix(folder) != null) { recovered = true; break; }
+                }
                 var found = CliInstallation.Find(data.CliPath, AppDomain.CurrentDomain.BaseDirectory);
                 if (found == null)
                 {
-                    CliStatus("未找到 Claude CLI", "Failure", data.CliPath);
+                    if (folders.Any(CliUpdate.HasIncompleteNpmPackage) ||
+                        (!String.IsNullOrWhiteSpace(data.CliPath) && CliUpdate.HasIncompleteNpmPackage(Path.GetDirectoryName(data.CliPath))))
+                        CliStatus("CLI 安装不完整", "Failure", "检测到 Claude CLI 目录但程序文件不完整（可能是更新被中断且未保留备份），请重新安装 CLI 或点击「选择 CLI」手动指定 claude.exe。");
+                    else
+                        CliStatus("未找到 Claude CLI", "Failure", data.CliPath);
                     return;
                 }
                 var version = new StringBuilder();
@@ -984,6 +995,7 @@ namespace ClaudeUI
                     }
                     installation = found;
                     CliStatus("Claude Code " + text.Split(' ')[0], "Success", found.DisplayPath);
+                    if (recovered) Button("CliButton").ToolTip += "（已从更新中断残留自动恢复旧版本）";
                 }
             }
             catch (Exception ex)
@@ -1290,8 +1302,10 @@ namespace ClaudeUI
                 WriteLog("发现新版本，可更新：" + local + " → " + latest);
                 token.ThrowIfCancellationRequested();
                 if (closing) throw new OperationCanceledException();
+                bool npmPlan = plan.Command.StartsWith("npm ", StringComparison.Ordinal);
                 var choice = DialogVisuals.Show(window, "本机版本：" + local + "\n最新版本：" + latest +
                     "\n\n安装位置：" + selected.DisplayPath + "\n更新命令：" + plan.Command +
+                    (npmPlan ? "\n\n注意：更新过程中请勿点击「停止」或强制关闭窗口，否则可能中断文件替换。若意外中断，下次自动检测会尝试恢复旧版本。" : "") +
                     "\n\n是否立即下载并更新 CLI？", "Claude Code 版本更新", MessageBoxButton.YesNo,
                     MessageBoxImage.Question, MessageBoxResult.No);
                 token.ThrowIfCancellationRequested();

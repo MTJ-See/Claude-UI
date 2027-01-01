@@ -9,9 +9,16 @@ namespace ClaudeUI
 {
     internal static class ModelProtocol
     {
-        public const string Auto = "auto", Anthropic = "anthropic", Chat = "openai-chat", Responses = "openai-responses", Gemini = "gemini";
+        public const string Auto = "auto", Anthropic = "anthropic", Kimi = "kimi", KimiResponses = "kimi-responses", Chat = "openai-chat", Responses = "openai-responses", Gemini = "gemini";
+        // UI dropdown only exposes generic protocols. Vendor-native adapters like Kimi
+        // are selected automatically by selected model routing (ProtocolAdapters.ResolveRoute).
         public static readonly string[] Values = { Auto, Anthropic, Chat, Responses, Gemini };
         public static readonly string[] Labels = { "自动识别（按接口地址）", "Anthropic Messages", "OpenAI Chat Completions", "OpenAI Responses", "Gemini generateContent" };
+        internal static void RegisterAdapter(IProtocolAdapter adapter) { ProtocolAdapters.Register(adapter); }
+        internal static bool IsSupportedProtocol(string protocol)
+        {
+            return Values.Contains(protocol) || ProtocolAdapters.Find(protocol) != null;
+        }
         internal static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024, RecursionLimit = 200 }; }
         internal static Dictionary<string, object> Obj(params object[] pairs)
         {
@@ -39,7 +46,8 @@ namespace ClaudeUI
             if (protocol != Auto && !String.IsNullOrEmpty(protocol)) return protocol;
             // Saved profiles without this field retain the legacy Anthropic route.
             if (String.IsNullOrEmpty(protocol)) return Anthropic;
-            string path = new Uri(url).AbsolutePath.TrimEnd('/');
+            var uri = new Uri(url);
+            string path = uri.AbsolutePath.TrimEnd('/');
             if (path.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)) return Chat;
             if (path.EndsWith("/responses", StringComparison.OrdinalIgnoreCase)) return Responses;
             if (path.EndsWith(":generateContent", StringComparison.OrdinalIgnoreCase)) return Gemini;
@@ -54,6 +62,11 @@ namespace ClaudeUI
             return uri.AbsoluteUri.TrimEnd('/');
         }
         internal static string Endpoint(string url, string protocol, string model)
+        {
+            IProtocolAdapter adapter = ProtocolAdapters.Find(protocol);
+            return adapter != null ? adapter.Endpoint(url, model) : LegacyEndpoint(url, protocol, model);
+        }
+        internal static string LegacyEndpoint(string url, string protocol, string model)
         {
             string path = new Uri(url).AbsolutePath.TrimEnd('/');
             string suffix = protocol == Chat ? "/chat/completions" : protocol == Responses ? "/responses" : "/messages";
@@ -75,6 +88,11 @@ namespace ClaudeUI
             return url + (path.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? "" : "/v1") + suffix;
         }
         internal static object Request(object source, string protocol, string model)
+        {
+            IProtocolAdapter adapter = ProtocolAdapters.Find(protocol);
+            return adapter != null ? adapter.BuildRequest(source, model, false) : LegacyRequest(source, protocol, model);
+        }
+        internal static object LegacyRequest(object source, string protocol, string model)
         {
             var input = new List<object>(); var toolNames = new Dictionary<string, string>();
             foreach (object message in Items(Get(source, "messages")))
@@ -197,6 +215,11 @@ namespace ClaudeUI
                 Obj("role", role, "content", content.ToArray())); content.Clear();
         }
         internal static object Response(object source, string protocol, string model)
+        {
+            IProtocolAdapter adapter = ProtocolAdapters.Find(protocol);
+            return adapter != null ? adapter.BuildResponse(source, model) : LegacyResponse(source, protocol, model);
+        }
+        internal static object LegacyResponse(object source, string protocol, string model)
         {
             if (Get(source, "error") != null) throw new InvalidOperationException("上游接口返回错误。");
             var content = new List<object>(); string reason = "end_turn"; object usage = Get(source, "usage");

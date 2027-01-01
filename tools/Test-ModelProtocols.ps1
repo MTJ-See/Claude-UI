@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$OutputDirectory, [switch]$AuditEffort)
+param([string]$OutputDirectory, [switch]$AuditEffort, [switch]$LiveKimi)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $root "artifacts\protocol-tests" }
@@ -10,5 +10,5 @@ $output = Join-Path $OutputDirectory 'ModelProtocolSmoke.exe'
 $source = Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' | Select-Object -ExpandProperty FullName
 & (Join-Path $framework 'csc.exe') /nologo /utf8output /target:exe /platform:x64 /main:ClaudeUI.ModelProtocolSmoke "/out:$output" @references @source (Join-Path $root 'tests\ModelProtocolSmoke.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Protocol checks compilation failed.' }
-if ($AuditEffort) { & $output --audit-effort } else { & $output }
+if ($AuditEffort) { & $output --audit-effort } elseif ($LiveKimi) { & $output --live-kimi } else { & $output }
 if ($LASTEXITCODE -ne 0) { throw 'Protocol checks failed.' }

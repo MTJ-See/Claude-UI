@@ -50,6 +50,13 @@ namespace ClaudeUI
             return metadata != null && String.Equals(metadata.Workspace, Normalize(workspace), StringComparison.OrdinalIgnoreCase);
         }
 
+        // Null means the file has no readable workspace (for example an ai-title/summary-only leftover stub).
+        public static string TranscriptWorkspace(string file, string root, string id)
+        {
+            var metadata = ReadMetadata(file, root, id);
+            return metadata == null ? null : metadata.Workspace;
+        }
+
         public static string FindPersistedTranscript(string root, string workspace, string sessionId)
         {
             Guid id;

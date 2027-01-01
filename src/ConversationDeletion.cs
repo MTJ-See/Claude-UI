@@ -42,7 +42,8 @@ namespace ClaudeUI
                             string file = Path.Combine(project, id + ".jsonl");
                             if (!File.Exists(file)) continue;
                             CheckPath(file);
-                            if (!CliConversationCatalog.TranscriptMatchesWorkspace(file, root, id, conversation.Workspace))
+                            string ownerWorkspace = CliConversationCatalog.TranscriptWorkspace(file, root, id);
+                            if (ownerWorkspace != null && !Paths.Equals(ownerWorkspace, CliConversationCatalog.Normalize(conversation.Workspace)))
                                 throw new IOException("无法确认同一会话 ID 的磁盘记录属于当前项目。");
                             found.Add(file);
                             CollectTree(Path.Combine(project, id), files, directories);

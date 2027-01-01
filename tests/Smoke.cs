@@ -376,7 +376,35 @@ namespace ClaudeUI
                 catch (OperationCanceledException) { stopped = true; }
                 Check(stopped, "Cancelled version check continued.");
             }
-            Console.WriteLine("PASS CLI updates: version comparison, registry validation, exact npm prefix, legacy npm/native routing, subprocess verification and cancellation");
+            string interrupted = Path.Combine(work, "interrupted-prefix");
+            string scope = Path.Combine(interrupted, "node_modules", "@anthropic-ai");
+            string partialBin = Path.Combine(scope, "claude-code", "bin");
+            string retiredBin = Path.Combine(scope, ".claude-code-Old123", "bin");
+            Directory.CreateDirectory(partialBin);
+            Directory.CreateDirectory(retiredBin);
+            File.WriteAllText(Path.Combine(retiredBin, "claude.exe"), "old-binary");
+            File.WriteAllText(Path.Combine(interrupted, ".claude-aaa"), "shell shim");
+            File.WriteAllText(Path.Combine(interrupted, ".claude.cmd-bbb"), "cmd shim");
+            File.WriteAllText(Path.Combine(interrupted, ".claude.ps1-ccc"), "temp ps1");
+            File.WriteAllText(Path.Combine(interrupted, "claude.ps1"), "existing ps1");
+            Check(CliUpdate.HasIncompleteNpmPackage(interrupted), "Interrupted npm package was not detected.");
+            string restoredBin = CliUpdate.RecoverInterruptedNpm(Path.Combine(partialBin, "claude.exe"));
+            Check(restoredBin == Path.Combine(partialBin, "claude.exe") && File.ReadAllText(restoredBin) == "old-binary",
+                "Retired npm package was not restored after interrupted update.");
+            Check(!Directory.Exists(Path.Combine(scope, ".claude-code-Old123")) &&
+                Directory.GetDirectories(interrupted, ".claude-code-incomplete-*").Length == 1,
+                "Incomplete package was not quarantined outside node_modules scope.");
+            Check(File.ReadAllText(Path.Combine(interrupted, "claude.cmd")) == "cmd shim" &&
+                File.ReadAllText(Path.Combine(interrupted, "claude")) == "shell shim" &&
+                File.ReadAllText(Path.Combine(interrupted, "claude.ps1")) == "existing ps1",
+                "Shim restoration failed or overwrote an existing shim.");
+            Check(!CliUpdate.HasIncompleteNpmPackage(interrupted) && CliUpdate.RecoverInterruptedNpmPrefix(interrupted) == null,
+                "Recovery touched an already healthy installation.");
+            string unrecoverable = Path.Combine(work, "unrecoverable-prefix");
+            Directory.CreateDirectory(Path.Combine(unrecoverable, "node_modules", "@anthropic-ai", "claude-code", "bin"));
+            Check(CliUpdate.RecoverInterruptedNpmPrefix(unrecoverable) == null && CliUpdate.HasIncompleteNpmPackage(unrecoverable),
+                "Unrecoverable partial installation reported false recovery.");
+            Console.WriteLine("PASS CLI updates: version comparison, registry validation, exact npm prefix, legacy npm/native routing, subprocess verification, cancellation and interrupted update recovery");
         }
 
         private static void CheckRequestStatistics(DataStore store, string work)
@@ -1638,7 +1666,33 @@ namespace ClaudeUI
                 store.Statistics.Read().Count == 2 && store.Statistics.Read().Any(row => row.SessionId == other) &&
                 store.Statistics.Read().Any(row => row.RequestId == "shared"),
                 "Conversation deletion removed a project file or shared record, or missed an owned record.");
-            Console.WriteLine("PASS permanent conversation deletion, idempotent retry, and unrelated files preserved");
+
+            // A deleted primary transcript plus an ai-title-only stub in another config root must not block deletion.
+            string secondCli = Path.Combine(root, "cli-secondary");
+            string stubDir = Path.Combine(secondCli, "projects", "workspace");
+            Directory.CreateDirectory(stubDir);
+            string sid = Guid.NewGuid().ToString();
+            string mainFile = Path.Combine(projectStorage, sid + ".jsonl");
+            string stubFile = Path.Combine(stubDir, sid + ".jsonl");
+            File.WriteAllText(mainFile, transcript);
+            File.WriteAllText(stubFile, json.Serialize(new { type = "ai-title", sessionId = sid }));
+            var shardTarget = new Conversation { SessionId = sid, Workspace = project, CliConfigDirectory = cli };
+            // Primary transcript already removed on disk; only the workspace-less orphan stub remains.
+            File.Delete(mainFile);
+            ConversationDeletion.DeleteRecords(store, shardTarget, new[] { remaining }, new[] { cli, secondCli });
+            Check(!File.Exists(stubFile) && File.Exists(otherTranscript), "Workspace-less orphan title stub blocked or survived deletion.");
+            // A shard that explicitly belongs to a different workspace must still block deletion before deleting anything.
+            string guardSid = Guid.NewGuid().ToString();
+            string guardMain = Path.Combine(projectStorage, guardSid + ".jsonl");
+            string guardOther = Path.Combine(stubDir, guardSid + ".jsonl");
+            File.WriteAllText(guardMain, transcript);
+            File.WriteAllText(guardOther, json.Serialize(new { type = "user", cwd = root, message = new { content = "other owner" } }));
+            bool shardBlocked = false;
+            try { ConversationDeletion.DeleteRecords(store, new Conversation { SessionId = guardSid, Workspace = project, CliConfigDirectory = cli }, new[] { remaining }, new[] { cli, secondCli }); }
+            catch (IOException) { shardBlocked = true; }
+            Check(shardBlocked && File.Exists(guardMain) && File.Exists(guardOther),
+                "Shard explicitly owned by another workspace was not protected before modifying files.");
+            Console.WriteLine("PASS permanent conversation deletion, idempotent retry, orphan stub cleanup and unrelated files preserved");
         }
 
         private static CliCatalogSnapshot CheckCliCatalog(string work)

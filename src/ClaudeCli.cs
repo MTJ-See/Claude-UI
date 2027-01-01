@@ -53,13 +53,7 @@ namespace ClaudeUI
                 return null;
             }
 
-            var folders = PathFolders().Concat(new[] {
-                Path.GetFullPath(Path.Combine(applicationDirectory, "..", "CLI")),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links")
-            });
-            foreach (string folder in folders.Distinct(StringComparer.OrdinalIgnoreCase))
+            foreach (string folder in CandidateFolders(applicationDirectory))
             {
                 try
                 {
@@ -68,7 +62,11 @@ namespace ClaudeUI
                     string package = Path.Combine(folder, "node_modules", "@anthropic-ai", "claude-code");
                     exe = Path.Combine(package, "bin", "claude.exe");
                     if (File.Exists(exe)) return new CliInstallation(exe);
+                    string platformPackage = Path.Combine(package, "node_modules", "@anthropic-ai", "claude-code-win32-x64", "claude.exe");
+                    if (File.Exists(platformPackage)) return new CliInstallation(platformPackage);
                     string script = Path.Combine(package, "cli.js");
+                    if (!File.Exists(script) && File.Exists(Path.Combine(package, "package.json")))
+                        script = Path.Combine(package, "cli-wrapper.cjs");
                     if (File.Exists(script))
                     {
                         string node = PathFolders().PrependFolder(folder).Select(path => Path.Combine(path, "node.exe"))
@@ -80,6 +78,16 @@ namespace ClaudeUI
                 catch (NotSupportedException) { }
             }
             return null;
+        }
+
+        public static IEnumerable<string> CandidateFolders(string applicationDirectory)
+        {
+            return PathFolders().Concat(new[] {
+                Path.GetFullPath(Path.Combine(applicationDirectory, "..", "CLI")),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links")
+            }).Where(path => !String.IsNullOrWhiteSpace(path)).Distinct(StringComparer.OrdinalIgnoreCase);
         }
 
         private static IEnumerable<string> PathFolders()

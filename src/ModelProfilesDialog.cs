@@ -199,7 +199,7 @@ namespace ClaudeUI
             hint.Text = editing != null && !String.IsNullOrEmpty(editing.ProtectedCredential)
                 ? "同一地址和认证方式留空时保留已存凭据。"
                 : "凭据使用 Windows 当前账户加密保存。";
-            hint.Text += " 自动识别依赖完整接口路径；只填基础地址时请选择协议。转换协议会在完整响应后显示回复。";
+            hint.Text += " 自动识别依赖完整接口路径；只填基础地址时请选择协议。此处仅配置通用接口格式，选中模型后后端按模型 ID 自动匹配原生协议（如 Kimi 模型自动走原生 Responses，支持官方或第三方中转地址）。";
         }
 
         private void Save()
